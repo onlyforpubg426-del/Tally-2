@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b63d8">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Tally Calculator</title>
+<style>
+body{margin:0}[hidden]{display:none!important}:root{color-scheme:light;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}html{box-sizing:border-box}
+/* Layout: total on top, scrolling ledger tape, entry line, keypad pinned below */
+:root{--bg:#eef2f6;--paper:#fff;--ink:#14202b;--muted:#5d6b78;--rule:#d5dee7;--accent:#0b63d8;--on:#fff;--warn:#b93a16;--sel:#e2eefd;
+--ui:"Space Grotesk",system-ui,sans-serif;--num:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e141a;--paper:#18212a;--ink:#e8eef4;--muted:#97a6b4;--rule:#2b3844;--accent:#5aa2ff;--on:#07121f;--warn:#ff8b66;--sel:#1d344f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e141a;--paper:#18212a;--ink:#e8eef4;--muted:#97a6b4;--rule:#2b3844;--accent:#5aa2ff;--on:#07121f;--warn:#ff8b66;--sel:#1d344f;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--ui)}
+main{height:100%;max-width:480px;margin:auto;display:flex;flex-direction:column;gap:8px;padding-block:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+header div{min-width:0}
+header span{font-size:13px;color:var(--muted)}
+#total{display:block;font:600 34px/1.15 var(--num);overflow-wrap:anywhere}
+.small{background:none;border:1px solid var(--rule);border-radius:8px;padding:8px 12px;white-space:nowrap}
+#tape{flex:1;min-height:80px;overflow-y:auto;background:var(--paper);border:1px solid var(--rule);border-radius:10px;margin:0;padding:0;list-style:none;font-family:var(--num);font-variant-numeric:tabular-nums}
+#tape li{border-bottom:1px dashed var(--rule)}
+.row{display:grid;grid-template-columns:1.4em minmax(0,1fr) auto;gap:8px;width:100%;text-align:left;background:none;border:0;padding:9px 12px;font-size:17px;overflow-wrap:anywhere}
+.row b{font-weight:600}
+li.sel{background:var(--sel)}
+.acts{display:flex;gap:8px;justify-content:flex-end;padding:0 12px 9px;font-family:var(--ui)}
+.acts .del{color:var(--warn)}
+.empty{padding:16px;font:15px/1.5 var(--ui);color:var(--muted)}
+#msg{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-height:34px}
+#entry{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center;background:var(--paper);border:2px solid var(--accent);border-radius:10px;padding:5px 12px 5px 5px;font-family:var(--num)}
+#sign{height:36px;border:0;border-radius:6px;background:var(--sel);font-size:20px}
+#expr{font-size:22px;overflow-wrap:anywhere}
+#res{font-size:18px;color:var(--muted)}
+#pad{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+#pad button{height:clamp(40px,7.4vh,60px);border:1px solid var(--rule);border-radius:12px;background:var(--paper);font:500 23px var(--num)}
+#pad button:active{background:var(--sel)}
+#pad .op{color:var(--accent)}
+#pad .c{color:var(--warn)}
+#pad [aria-label="Backspace"]{font-size:30px}
+#pad .eq{grid-column:span 4;background:var(--accent);color:var(--on);border-color:var(--accent);font:700 17px var(--ui)}
+#pad .eq:active{background:var(--accent);opacity:.8}
+</style>
+</head>
+<body>
+<main>
+<header><div><span>Total</span><output id="total">0</output></div><button class="small" id="clearAll">Clear list</button></header>
+<ol id="tape" aria-label="Your sums"></ol>
+<div id="msg" role="status"><span id="note"></span><button class="small" id="undo" hidden>Undo</button></div>
+<div id="entry"><button id="sign" aria-label="Switch between plus and minus">+</button><span id="expr"></span><span id="res"></span></div>
+<div id="pad"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),KEY='tally-v1';
+let S={lines:[],cur:'',sign:'+',edit:null,stash:null},sel=null,back=null;
+try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&Array.isArray(d.lines))S=d}catch(e){}
+const trim=e=>e.replace(/[×÷.]+$/,'');
+function calc(e,base){e=trim(e);if(!e)return null;if(base!=null&&/^[\d.]+%$/.test(e))return base*parseFloat(e)/100;
+const p=e.split(/([×÷])/),n=x=>parseFloat(x)/(x.endsWith('%')?100:1);let v=n(p[0]);for(let i=1;i<p.length;i+=2)v=p[i]=='×'?v*n(p[i+1]):v/n(p[i+1]);return isFinite(v)?v:NaN}
+function tally(list){let sum=0;const vals=list.map((l,i)=>{const v=calc(l.e,i?sum:null);if(v!==null)sum+=(l.s==='−'?-1:1)*v;return v});return{vals,sum}}
+const fmt=v=>Number.isNaN(v)?'Error':(+v.toPrecision(12)).toLocaleString('en-US',{maximumFractionDigits:8});
+const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
+const copy=()=>JSON.parse(JSON.stringify(S));
+function note(t,undo){$('note').textContent=t||'';back=undo||null;$('undo').hidden=!back}
+function endEdit(){const s=S.stash||{cur:'',sign:'+'};S.cur=s.cur;S.sign=s.sign;S.edit=S.stash=null}
+function commit(next){
+  const v=calc(S.cur);
+  if(Number.isNaN(v)){note("Can't divide by zero. Fix this sum first.");return}
+  if(v===null){if(next)S.sign=next;return}
+  const line={s:S.sign,e:trim(S.cur)};
+  if(S.edit!==null){const fresh=!(S.stash&&S.stash.cur);S.lines[S.edit]=line;endEdit();if(next&&fresh)S.sign=next}
+  else{S.lines.push(line);S.cur='';S.sign=next||'+';scroll=true}
+}
+let scroll=true;
+function press(k){
+  note();sel=null;
+  const num=S.cur.split(/[×÷]/).pop();
+  if(/^\d+$/.test(k)){
+    if(num.endsWith('%'))note('Press +, −, × or ÷ after %.');else
+    if((num+k).replace('.','').length>12)note('Numbers can be up to 12 digits.');
+    else if(num==='0'){if(+k)S.cur=S.cur.slice(0,-1)+k}
+    else S.cur+=num===''&&k==='00'?'0':k}
+  else if(k==='%'){if(/[\d.]$/.test(num))S.cur=S.cur.replace(/\.$/,'')+'%';else if(!num)note('Type a number first, then %.')}
+  else if(k==='.'){if(!/[.%]/.test(num))S.cur+=num?'.':'0.'}
+  else if(k==='×'||k==='÷'){if(S.cur)S.cur=S.cur.replace(/[×÷.]$/,'')+k;else note('Type a number first. To change a saved line, tap it.')}
+  else if(k==='+'||k==='−')commit(k);
+  else if(k==='=')commit();
+  else if(k==='⌫')S.cur=S.cur.slice(0,-1);
+  else if(k==='C'){if(S.edit!==null)endEdit();else{S.cur='';S.sign='+'}}
+  render();
+}
+function render(){
+  const t=$('tape');t.textContent='';
+  const at=S.edit===null?S.lines.length:S.edit,list=S.lines.slice(),draft=trim(S.cur);
+  if(draft&&!Number.isNaN(calc(draft)))list[at]={s:S.sign,e:draft};
+  const {vals,sum}=tally(list),saved=tally(S.lines).vals;
+  S.lines.forEach((l,i)=>{
+    const li=el('li',i===sel||i===S.edit?'sel':''),r=el('button','row');
+    r.append(el('span','',l.s),el('span','',l.e.replace(/([×÷])/g,' $1 ')),el('b','','= '+fmt(saved[i])));
+    r.onclick=()=>{sel=sel===i?null:i;note();scroll=false;render()};li.append(r);
+    if(i===sel){const a=el('div','acts'),ed=el('button','small','Edit'),d=el('button','small del','Delete');
+      ed.onclick=()=>{if(S.edit===null)S.stash={cur:S.cur,sign:S.sign};S.edit=i;S.cur=l.e;S.sign=l.s;sel=null;note('Editing line '+(i+1)+'. Press = to save, C to cancel.');render()};
+      d.onclick=()=>{const old=copy();if(S.edit!==null)endEdit();S.lines.splice(i,1);sel=null;note('Line deleted.',old);render()};
+      a.append(ed,d);li.append(a)}
+    t.append(li)});
+  if(!S.lines.length)t.append(el('li','empty','Type a sum such as 9 × 6, then press +. Each sum gets its own line here with its answer.'));
+  const v=draft?calc(draft,at?tally(S.lines.slice(0,at)).sum:null):null;
+  $('total').textContent=fmt(sum);
+  $('sign').textContent=S.sign;
+  $('expr').textContent=S.cur.replace(/([×÷])/g,' $1 ')||'0';
+  $('res').textContent=/[×÷%]/.test(draft)?'= '+fmt(v):'';
+  if(scroll)t.scrollTop=t.scrollHeight;
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+}
+['C','⌫','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','00','0','.','='].forEach(k=>{
+  const b=el('button',k==='C'?'c':k==='='?'eq':'÷×−+⌫%'.includes(k)?'op':'',k==='='?'= Add to list':k);
+  if(k==='0')b.style.gridColumn='span 2';
+  if(k==='⌫')b.setAttribute('aria-label','Backspace');
+  b.onclick=()=>{scroll=true;press(k)};$('pad').append(b)});
+$('sign').onclick=()=>{S.sign=S.sign==='+'?'−':'+';render()};
+$('clearAll').onclick=()=>{if(!S.lines.length&&!S.cur)return;const old=copy();S={lines:[],cur:'',sign:'+',edit:null,stash:null};sel=null;note('List cleared.',old);render()};
+$('undo').onclick=()=>{if(back){S=back;note();render()}};
+addEventListener('keydown',e=>{const k={'*':'×','/':'÷','-':'−',Enter:'=',Backspace:'⌫',Escape:'C'}[e.key]||e.key;if(/^([0-9.%+=×÷−⌫C])$/.test(k)){e.preventDefault();scroll=true;press(k)}});
+render();
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
