@@ -21,7 +21,7 @@ main{height:100%;max-width:480px;margin:auto;display:flex;flex-direction:column;
 button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px}
-header div{min-width:0}
+header div{min-width:0;margin-right:auto}
 header span{font-size:13px;color:var(--muted)}
 #total{display:block;font:600 34px/1.15 var(--num);overflow-wrap:anywhere}
 .small{background:none;border:1px solid var(--rule);border-radius:8px;padding:8px 12px;white-space:nowrap}
@@ -32,6 +32,14 @@ header span{font-size:13px;color:var(--muted)}
 li.sel{background:var(--sel)}
 .acts{display:flex;gap:8px;justify-content:flex-end;padding:0 12px 9px;font-family:var(--ui)}
 .acts .del{color:var(--warn)}
+#tape.groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;grid-auto-rows:max-content;align-content:start;padding:6px}
+#tape .card{display:flex;flex-direction:column;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.card ol{list-style:none;margin:0;padding:0;flex:1}
+.grp{padding:3px 8px;font:700 13px var(--ui);color:var(--accent)}
+.subt{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;padding:3px 8px;background:var(--sel);font-size:16px;overflow-wrap:anywhere}
+.card .row{grid-template-columns:.7em minmax(0,1fr) auto;gap:4px;padding:3px 8px;font-size:14px}
+.card .row b{max-width:11ch}
+.card .acts{flex-wrap:wrap;padding:0 6px 7px}
 .empty{padding:16px;font:15px/1.5 var(--ui);color:var(--muted)}
 #msg{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-height:34px}
 #entry{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center;background:var(--paper);border:2px solid var(--accent);border-radius:10px;padding:5px 12px 5px 5px;font-family:var(--num)}
@@ -44,13 +52,13 @@ li.sel{background:var(--sel)}
 #pad .op{color:var(--accent)}
 #pad .c{color:var(--warn)}
 #pad [aria-label="Backspace"]{font-size:30px}
-#pad .eq{grid-column:span 4;background:var(--accent);color:var(--on);border-color:var(--accent);font:700 17px var(--ui)}
+#pad .eq{background:var(--accent);color:var(--on);border-color:var(--accent);font-size:28px}
 #pad .eq:active{background:var(--accent);opacity:.8}
 </style>
 </head>
 <body>
 <main>
-<header><div><span>Total</span><output id="total">0</output></div><button class="small" id="clearAll">Clear list</button></header>
+<header><div><span id="label">Total</span><output id="total">0</output></div><button class="small" id="three" aria-pressed="true">3-count: On</button><button class="small" id="clearAll">Clear list</button></header>
 <ol id="tape" aria-label="Your sums"></ol>
 <div id="msg" role="status"><span id="note"></span><button class="small" id="undo" hidden>Undo</button></div>
 <div id="entry"><button id="sign" aria-label="Switch between plus and minus">+</button><span id="expr"></span><span id="res"></span></div>
@@ -67,7 +75,7 @@ function tally(list){let sum=0;const vals=list.map((l,i)=>{const v=calc(l.e,i?su
 const fmt=v=>Number.isNaN(v)?'Error':(+v.toPrecision(12)).toLocaleString('en-US',{maximumFractionDigits:8});
 const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
 const copy=()=>JSON.parse(JSON.stringify(S));
-function note(t,undo){$('note').textContent=t||'';back=undo||null;$('undo').hidden=!back}
+function note(t,undo){$('note').textContent=t||'';back=undo||null;$('undo').hidden=!back;$('msg').hidden=!t}
 function endEdit(){const s=S.stash||{cur:'',sign:'+'};S.cur=s.cur;S.sign=s.sign;S.edit=S.stash=null}
 function commit(next){
   const v=calc(S.cur);
@@ -97,6 +105,9 @@ function press(k){
 }
 function render(){
   const t=$('tape');t.textContent='';
+  const three=S.three!==false;
+  $('three').textContent='3-count: '+(three?'On':'Off');$('three').setAttribute('aria-pressed',three);
+  $('label').textContent=three?'Grand total':'Total';
   const at=S.edit===null?S.lines.length:S.edit,list=S.lines.slice(),draft=trim(S.cur);
   if(draft&&!Number.isNaN(calc(draft)))list[at]={s:S.sign,e:draft};
   const {vals,sum}=tally(list),saved=tally(S.lines).vals;
@@ -108,23 +119,32 @@ function render(){
       ed.onclick=()=>{if(S.edit===null)S.stash={cur:S.cur,sign:S.sign};S.edit=i;S.cur=l.e;S.sign=l.s;sel=null;note('Editing line '+(i+1)+'. Press = to save, C to cancel.');render()};
       d.onclick=()=>{const old=copy();if(S.edit!==null)endEdit();S.lines.splice(i,1);sel=null;note('Line deleted.',old);render()};
       a.append(ed,d);li.append(a)}
-    t.append(li)});
+    if(three){
+      if(i%3===0){const card=el('li','card');card.append(el('div','grp','Group '+(i/3+1)),el('ol'));t.append(card)}
+      const card=t.lastChild;card.querySelector('ol').append(li);
+      if(i%3===2||i===S.lines.length-1){
+        const from=i-i%3,sub=S.lines.slice(from,i+1).reduce((a,x,j)=>a+(x.s==='−'?-1:1)*saved[from+j],0),f=el('div','subt');
+        f.append(el('span','','Total'),el('b','',fmt(sub)));card.append(f)}
+    }else t.append(li)});
+  t.classList.toggle('groups',three&&S.lines.length>0);
   if(!S.lines.length)t.append(el('li','empty','Type a sum such as 9 × 6, then press +. Each sum gets its own line here with its answer.'));
   const v=draft?calc(draft,at?tally(S.lines.slice(0,at)).sum:null):null;
   $('total').textContent=fmt(sum);
   $('sign').textContent=S.sign;
   $('expr').textContent=S.cur.replace(/([×÷])/g,' $1 ')||'0';
   $('res').textContent=/[×÷%]/.test(draft)?'= '+fmt(v):'';
+  $('msg').hidden=!$('note').textContent;
   if(scroll)t.scrollTop=t.scrollHeight;
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
 }
 ['C','⌫','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','00','0','.','='].forEach(k=>{
-  const b=el('button',k==='C'?'c':k==='='?'eq':'÷×−+⌫%'.includes(k)?'op':'',k==='='?'= Add to list':k);
-  if(k==='0')b.style.gridColumn='span 2';
+  const b=el('button',k==='C'?'c':k==='='?'eq':'÷×−+⌫%'.includes(k)?'op':'',k);
+  if(k==='=')b.setAttribute('aria-label','Add to list');
   if(k==='⌫')b.setAttribute('aria-label','Backspace');
   b.onclick=()=>{scroll=true;press(k)};$('pad').append(b)});
 $('sign').onclick=()=>{S.sign=S.sign==='+'?'−':'+';render()};
-$('clearAll').onclick=()=>{if(!S.lines.length&&!S.cur)return;const old=copy();S={lines:[],cur:'',sign:'+',edit:null,stash:null};sel=null;note('List cleared.',old);render()};
+$('clearAll').onclick=()=>{if(!S.lines.length&&!S.cur)return;const old=copy();S={lines:[],cur:'',sign:'+',edit:null,stash:null,three:S.three};sel=null;note('List cleared.',old);render()};
+$('three').onclick=()=>{S.three=S.three===false;note();scroll=true;render()};
 $('undo').onclick=()=>{if(back){S=back;note();render()}};
 addEventListener('keydown',e=>{const k={'*':'×','/':'÷','-':'−',Enter:'=',Backspace:'⌫',Escape:'C'}[e.key]||e.key;if(/^([0-9.%+=×÷−⌫C])$/.test(k)){e.preventDefault();scroll=true;press(k)}});
 render();
